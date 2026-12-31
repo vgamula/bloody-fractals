@@ -184,24 +184,32 @@ fn draw(mut rgba: [u8], camera: View, fractal: Fractal, palette: Palette, limit:
     }
 }
 
+pub fn render(
+    mut rgba: [u8], width: u32, height: u32, fractal: Fractal, palette: Palette,
+    center_x: f64, center_y: f64, units_per_pixel: f64, limit: u32,
+) -> bool {
+    let .Some(w) = Dimension.check(width) else { return false }
+    let .Some(h) = Dimension.check(height) else { return false }
+    let .Some(iterations) = Iterations.check(limit) else { return false }
+    if rgba.len() != width.to_u64() * height.to_u64() * 4 ||
+        !std.f64.is_finite(center_x) || !std.f64.is_finite(center_y) ||
+        !std.f64.is_finite(units_per_pixel) || units_per_pixel <= 0.0 {
+        return false
+    }
+
+    let camera = View { center: Complex { re: center_x, im: center_y }, units_per_pixel, width: w, height: h }
+    draw(mut rgba, camera, fractal, palette, iterations)
+    true
+}
+
 @export("render_rgba")
 pub fn render_rgba(
     mut rgba: [u8], width: u32, height: u32, kind: u32, palette: u32,
     center_x: f64, center_y: f64, units_per_pixel: f64, limit: u32,
 ) -> u32 {
-    let .Some(w) = Dimension.check(width) else { return 0 }
-    let .Some(h) = Dimension.check(height) else { return 0 }
-    let .Some(iterations) = Iterations.check(limit) else { return 0 }
-    if kind.to_u64() >= FRACTALS.len() || palette.to_u64() >= PALETTES.len() ||
-        rgba.len() != width.to_u64() * height.to_u64() * 4 ||
-        !std.f64.is_finite(center_x) || !std.f64.is_finite(center_y) ||
-        !std.f64.is_finite(units_per_pixel) || units_per_pixel <= 0.0 {
-        return 0
-    }
-
-    let camera = View { center: Complex { re: center_x, im: center_y }, units_per_pixel, width: w, height: h }
-    draw(mut rgba, camera, FRACTALS[kind.to_u64()], PALETTES[palette.to_u64()], iterations)
-    1
+    if kind.to_u64() >= FRACTALS.len() || palette.to_u64() >= PALETTES.len() { return 0 }
+    if render(mut rgba, width, height, FRACTALS[kind.to_u64()], PALETTES[palette.to_u64()],
+        center_x, center_y, units_per_pixel, limit) { 1 } else { 0 }
 }
 
 pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {

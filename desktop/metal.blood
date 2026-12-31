@@ -1,0 +1,66 @@
+namespace fractal_desktop
+
+extern service MetalKernel {
+    fn open() -> u64 = "fractal_metal_open"
+    fn close(handle: u64) = "fractal_metal_close"
+    fn submit(
+        handle: u64, width: u32, height: u32, kind: u32, limit: u32,
+        x: f64, y: f64, scale: f64, y_direction: f64, precise: u32, ramp: [u32],
+    ) -> u32 = "fractal_metal_submit"
+    fn take(handle: u64, mut texture: u64) -> u32 = "fractal_metal_take"
+}
+
+@derive(Copy, Eq)
+struct Frame {
+    width: u32
+    height: u32
+    fractal: bloody_fractals.Fractal
+    palette: bloody_fractals.Palette
+    x: f64
+    y: f64
+    zoom: f64
+    scale: f64
+    limit: u32
+}
+
+struct MetalRenderer {
+    handle: u64
+    available: bool
+    pending: Option<Frame> = .None
+}
+
+const FRACTAL_TEXTURE: ui.ExternalSlot = ui.ExternalSlot { raw: 1 }
+
+fn coordinate_extent(frame: Frame) -> f64 {
+    let x_extent = std.f64.abs(frame.x) + frame.width.to_f64() * frame.scale * 0.5
+    let y_extent = std.f64.abs(frame.y) + frame.height.to_f64() * frame.scale * 0.5
+    std.num.max(1.0, std.num.max(x_extent, y_extent))
+}
+
+fn supports_metal(frame: Frame) -> bool {
+    frame.scale * 1099511627776.0 >= coordinate_extent(frame)
+}
+
+fn submit(mut gpu: MetalRenderer, frame: Frame) needs { MetalKernel } {
+    let kind = match frame.fractal { .Mandelbrot => 0u32, .Julia => 1u32, .BurningShip => 2u32 }
+    let p = bloody_fractals.preset(frame.fractal)
+    let ramp = bloody_fractals.colors(frame.palette)
+    // Switch to two-float coordinates before individual pixels approach float rounding.
+    let precise: u32 = if frame.scale * 262144.0 < coordinate_extent(frame) { 1 } else { 0 }
+    let status = MetalKernel.submit(
+        gpu.handle, frame.width, frame.height, kind, frame.limit,
+        frame.x, frame.y, frame.scale, p.y_direction, precise, ramp,
+    )
+    gpu.available = status == 1
+    if gpu.available { gpu.pending = .Some(frame) }
+}
+
+fn closest_completed(request: Frame, target: Frame, previous: Option<Frame>) -> bool {
+    if request == target { return true }
+    if request.fractal != target.fractal || request.palette != target.palette ||
+        request.width != target.width || request.height != target.height || request.limit != target.limit {
+        return false
+    }
+    let shown_zoom = if previous is .Some(shown) { shown.zoom } else { target.zoom }
+    request.zoom >= std.num.min(shown_zoom, target.zoom) && request.zoom <= std.num.max(shown_zoom, target.zoom)
+}

@@ -1,24 +1,24 @@
 namespace bloody_fractals
 
 @derive(Copy, Eq)
-enum Fractal { Mandelbrot, Julia, BurningShip }
+pub enum Fractal { Mandelbrot, Julia, BurningShip }
 
-@derive(Copy)
-enum Palette { Ember, Glacier, Orchid }
+@derive(Copy, Eq)
+pub enum Palette { Ember, Glacier, Orchid }
 
-const FRACTALS: [Fractal; 3] = [.Mandelbrot, .Julia, .BurningShip]
-const PALETTES: [Palette; 3] = [.Ember, .Glacier, .Orchid]
+pub const FRACTALS: [Fractal; 3] = [.Mandelbrot, .Julia, .BurningShip]
+pub const PALETTES: [Palette; 3] = [.Ember, .Glacier, .Orchid]
 
 @derive(std.Json)
-struct Preset {
-    name: str
-    slug: str
-    formula: str
-    x: f64
-    y: f64
-    span: f64
-    palette: u32
-    y_direction: f64
+pub struct Preset {
+    pub name: str
+    pub slug: str
+    pub formula: str
+    pub x: f64
+    pub y: f64
+    pub span: f64
+    pub palette: u32
+    pub y_direction: f64
 }
 
 @derive(std.Json)
@@ -40,7 +40,7 @@ fn y_direction(fractal: Fractal) -> f64 {
     }
 }
 
-fn preset(fractal: Fractal) -> Preset {
+pub fn preset(fractal: Fractal) -> Preset {
     let direction = y_direction(fractal)
     match fractal {
         .Mandelbrot => Preset {
@@ -58,7 +58,15 @@ fn preset(fractal: Fractal) -> Preset {
     }
 }
 
-fn colors(palette: Palette) -> [u32; 11] {
+pub fn palette_name(palette: Palette) -> str {
+    match palette {
+        .Ember => "Ember",
+        .Glacier => "Glacier",
+        .Orchid => "Orchid",
+    }
+}
+
+pub fn colors(palette: Palette) -> [u32; 11] {
     match palette {
         .Ember => [
             0x070811, 0x120e24, 0x211331, 0x3f1843, 0x701d52, 0xaa2b61,
@@ -82,16 +90,11 @@ fn catalog_json() -> str {
     }
     let palettes: Vec<PaletteInfo> = []
     for palette in PALETTES {
-        let name = match palette {
-            .Ember => "Ember",
-            .Glacier => "Glacier",
-            .Orchid => "Orchid",
-        }
         let ramp: Vec<u32> = []
         for color in colors(palette) {
             ramp.push(color)
         }
-        palettes.push(PaletteInfo { name, colors: move ramp })
+        palettes.push(PaletteInfo { name: palette_name(palette), colors: move ramp })
     }
     std.json.encode(Catalog { fractals: move fractals, palettes: move palettes })
 }

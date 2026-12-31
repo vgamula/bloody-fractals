@@ -12,6 +12,19 @@ else
     exit 1
 fi
 
+if [ "${1:-}" = "--desktop" ]; then
+    if [ "$(uname -s)" != Darwin ]; then
+        printf '%s\n' 'The desktop launcher targets macOS.' >&2
+        exit 1
+    fi
+    contents='.toolchain/desktop/Fractal Atlas.app/Contents'
+    mkdir -p "$contents/MacOS" "$contents/Resources"
+    cp desktop/Info.plist "$contents/Info.plist"
+    cp desktop/fractals.metal "$contents/Resources/fractals.metal"
+    "$blood" build fractal_desktop.main -o "$contents/MacOS/fractal-atlas"
+    exec open "${contents%/Contents}"
+fi
+
 if [ -z "${BLOOD_WASM_LD:-}" ] && [ -x .toolchain/wasi-sdk/bin/wasm-ld ]; then
     export BLOOD_WASM_LD="$PWD/.toolchain/wasi-sdk/bin/wasm-ld"
 fi

@@ -1,0 +1,287 @@
+namespace fractal_desktop
+
+const WINDOW_W: f32 = 1060.0
+const WINDOW_H: f32 = 770.0
+const PAD: f32 = 22.0
+const CHROME_H: f32 = 200.0
+
+@derive(Copy, Eq)
+enum Msg {
+    Fractal(bloody_fractals.Fractal)
+    Palette(bloody_fractals.Palette)
+    Zoom(f64)
+    Wheel { delta: f32, x: f32, y: f32, w: f32, h: f32 }
+    Drag(ui.DragEvent)
+    Detail(i32)
+    Reset
+    Save
+}
+
+@derive(Copy)
+struct Point { x: f64, y: f64 }
+
+struct Explorer {
+    fractal: bloody_fractals.Fractal = .Mandelbrot
+    palette: bloody_fractals.Palette = .Ember
+    x: f64 = 0.0
+    y: f64 = 0.0
+    zoom: f64 = 1.0
+    limit: u32 = 192
+    drag_origin: Option<Point> = .None
+    save: bool = false
+    status: str = "Drag to pan · Scroll to zoom"
+    image: ui.ImageId = ui.ImageId.none()
+    shown: Option<Frame> = .None
+    showing_metal: bool = false
+}
+
+fn plot_size(w: f32, h: f32) -> ui.Size {
+    ui.Size { w: std.num.max(1.0, w - 2.0 * PAD), h: std.num.max(1.0, h - CHROME_H) }
+}
+
+fn draw(s: Explorer, mut v: ui.View<Msg>) {
+    let plot = plot_size(v.width(), v.height())
+    let p = bloody_fractals.preset(s.fractal)
+    let theme = ui.Theme.dark()
+    let shell = v.style(ui.Style { bg: .Some(theme.bg), pad: ui.Insets.all(PAD) })
+    let title = v.style(ui.Style { font: ui.Font.sized(31.0, ui.FACE_SEMIBOLD) })
+    let sub = v.style(ui.Style { color: .Some(theme.muted) })
+    let selected = v.style(ui.Style { bg: .Some(theme.surface), border_w: 1.0, border: .Some(theme.border) })
+    let preview = v.style(ui.Style { radius: 10.0, clip_children: true })
+
+    v.col("explorer", ui.Box { h: .Fill, style: shell, gap: 12.0 }) { mut v =>
+        v.row("header", ui.Box { h: .Fixed { pt: 42.0 }, align: .Center }) { mut v =>
+            v.text("title", "Fractal Atlas", title)
+            v.space()
+            v.text("formula", p.formula, sub)
+        }
+        v.row("fractals", ui.Box { h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center }) { mut v =>
+            for fractal in bloody_fractals.FRACTALS {
+                let item = bloody_fractals.preset(fractal)
+                let style = if fractal == s.fractal { selected } else { ui.StyleId.none() }
+                v.button_styled(item.slug, item.name, style, .Fractal(fractal))
+            }
+        }
+        v.stack("plot", ui.Box { style: preview }) { mut v =>
+            v.on_drag { event => .Some(Msg.Drag(event)) }
+            v.image("fractal", plot, s.image)
+            v.describe_image(p.name)
+        }
+        v.on_input { move event =>
+            match event.kind {
+                .Wheel { dy, .. } => .Send(Msg.Wheel {
+                    delta: dy, x: event.x, y: event.y, w: event.rect.w, h: event.rect.h,
+                }),
+                _ => .Pass,
+            }
+        }
+        v.row("controls", ui.Box { h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center }) { mut v =>
+            for palette in bloody_fractals.PALETTES {
+                let label = bloody_fractals.palette_name(palette)
+                let style = if palette == s.palette { selected } else { ui.StyleId.none() }
+                v.button_styled(label, label, style, .Palette(palette))
+            }
+            v.space()
+            v.button("zoom-out", "−", .Zoom(1.0 / 1.5))
+            v.text("zoom", "${(s.zoom * 100.0 + 0.5).to_u64()}%", sub)
+            v.button("zoom-in", "+", .Zoom(1.5))
+            v.button("reset", "Reset", .Reset)
+            v.space()
+            v.button("less-detail", "−", .Detail(-32))
+            v.text("detail", "${s.limit} iterations", sub)
+            v.button("more-detail", "+", .Detail(32))
+            v.button("save", "Export PNG", .Save)
+        }
+        v.text("status", s.status, sub)
+    }
+}
+
+fn reset(mut s: Explorer) {
+    let p = bloody_fractals.preset(s.fractal)
+    s.x = p.x
+    s.y = p.y
+    s.zoom = 1.0
+    s.drag_origin = .None
+}
+
+fn logical_step(s: Explorer, w: f32, h: f32) -> f64 {
+    let p = bloody_fractals.preset(s.fractal)
+    p.span / (std.num.min(w.to_f64(), h.to_f64() * 1.8) * s.zoom)
+}
+
+fn drag(mut s: Explorer, event: ui.DragEvent) {
+    match event.kind {
+        .Start => { s.drag_origin = .Some(Point { x: s.x, y: s.y }) },
+        .Move | .End => {
+            if s.drag_origin is .Some(origin) && event.rect.w > 0.0 && event.rect.h > 0.0 {
+                let scale = logical_step(s, event.rect.w, event.rect.h)
+                s.x = origin.x - event.dx.to_f64() * scale
+                s.y = origin.y - event.dy.to_f64() * scale * bloody_fractals.preset(s.fractal).y_direction
+            }
+            if event.kind == .End { s.drag_origin = .None }
+        },
+        .Cancel => { s.drag_origin = .None },
+    }
+}
+
+fn on(mut s: Explorer, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Fractal(fractal) => {
+            s.fractal = fractal
+            let p = bloody_fractals.preset(fractal)
+            s.palette = bloody_fractals.PALETTES[p.palette.to_u64()]
+            reset(mut s)
+        },
+        .Palette(palette) => { s.palette = palette },
+        .Zoom(factor) => { s.zoom = std.num.clamp(s.zoom * factor, 0.25, 1000000.0) },
+        .Wheel { delta, x, y, w, h } => {
+            if w > 0.0 && h > 0.0 {
+                let factor = std.f64.exp(-std.num.clamp(delta.to_f64(), -240.0, 240.0) * 0.0025)
+                let zoom = std.num.clamp(s.zoom * factor, 0.25, 1000000.0)
+                let change = logical_step(s, w, h) * (1.0 - s.zoom / zoom)
+                s.x += (x - w * 0.5).to_f64() * change
+                s.y += (y - h * 0.5).to_f64() * change * bloody_fractals.preset(s.fractal).y_direction
+                s.zoom = zoom
+            }
+        },
+        .Drag(event) => {
+            drag(mut s, event)
+            return move cmds
+        },
+        .Detail(delta) => { s.limit = std.num.clamp(s.limit.to_i32() + delta, 32, 1024).to_u32() },
+        .Reset => { reset(mut s) },
+        .Save => { s.save = true },
+    }
+    move cmds
+}
+
+fn requested_frame(s: Explorer, vp: ui.Size, pixel_scale: f64) -> Frame {
+    let size = plot_size(vp.w, vp.h)
+    let longest = std.num.max(size.w, size.h).to_f64()
+    let ratio = std.num.min(pixel_scale, 2048.0 / longest)
+    let w = std.num.max(1, (size.w.to_f64() * ratio + 0.5).to_u32())
+    let h = std.num.max(1, (size.h.to_f64() * ratio + 0.5).to_u32())
+    let p = bloody_fractals.preset(s.fractal)
+    let scale = p.span / (std.num.min(w.to_f64(), h.to_f64() * 1.8) * s.zoom)
+    Frame {
+        width: w, height: h, fractal: s.fractal, palette: s.palette, x: s.x, y: s.y, zoom: s.zoom,
+        scale, limit: s.limit,
+    }
+}
+
+fn frame_pixels(frame: Frame) -> Vec<u8> {
+    let count = frame.width.to_u64() * frame.height.to_u64() * 4
+    let pixels = Vec.filled(count, 0u8)
+    let slice = pixels.items.slice_mut(0, count)
+    let ok = bloody_fractals.render(
+        mut slice, frame.width, frame.height, frame.fractal, frame.palette,
+        frame.x, frame.y, frame.scale, frame.limit,
+    )
+    if !ok { return [] }
+    move pixels
+}
+
+fn refresh(
+    mut s: Explorer, mut gpu: MetalRenderer, mut window: ui.Window, vp: ui.Size, pixel_scale: f64,
+) -> bool needs { ui.WindowHost, ui.MacUnsafeHost, MetalKernel } {
+    let full = requested_frame(s, vp, pixel_scale)
+    let use_metal = gpu.available && supports_metal(full)
+    let changed = false
+
+    if gpu.pending is .Some(request) {
+        let texture: u64 = 0
+        let status = MetalKernel.take(gpu.handle, mut texture)
+        if status != 0 { gpu.pending = .None }
+        if status == 2 { gpu.available = false }
+        if status == 1 && use_metal && closest_completed(request, full, s.shown) {
+            if window.bind_external(FRACTAL_TEXTURE, .MetalTexture, texture, true) {
+                if !s.image.is_none() && !s.showing_metal { window.release_image(s.image) }
+                s.image = ui.ImageId.external(FRACTAL_TEXTURE)
+                s.showing_metal = true
+                s.shown = .Some(request)
+                changed = true
+            } else {
+                gpu.available = false
+            }
+        }
+    }
+
+    if use_metal && gpu.available {
+        if gpu.pending.is_none() && (!s.showing_metal || s.shown != .Some(full)) {
+            submit(mut gpu, full)
+        }
+        if gpu.available { return changed }
+    }
+
+    if !s.showing_metal && s.shown == .Some(full) { return changed }
+    let pixels = frame_pixels(full)
+    if pixels.is_empty() { return changed }
+    let image = if s.showing_metal { ui.ImageId.none() } else { s.image }
+    let uploaded = window.replace_image(image, pixels.view_of(), full.width.to_u64(), full.height.to_u64())
+    if uploaded.is_none() { return changed }
+    if s.showing_metal { window.clear_external(FRACTAL_TEXTURE) }
+    s.image = uploaded
+    s.showing_metal = false
+    s.shown = .Some(full)
+    true
+}
+
+fn export_image(frame: Frame) -> str needs { ui.desktop.Host, std.sys.Fs } fails { ui.desktop.Error, image.Error, std.sys.IoError } {
+    let p = bloody_fractals.preset(frame.fractal)
+    let .Some(path) = ui.desktop.save_file(ui.desktop.SaveFileOptions {
+        title: .Some("Export fractal"), default_name: .Some("${p.slug}.png"), allowed_extensions: ["png"],
+    })? else { return "Drag to pan · Scroll to zoom" }
+    let png = image.png_encode(image.Image { w: frame.width, h: frame.height, pixels: frame_pixels(frame) })?
+    std.sys.Fs.write(path, png)?
+    "PNG saved"
+}
+
+fn run() -> u8 needs { ui.WindowHost, ui.MacUnsafeHost, MetalKernel, ui.desktop.Host, std.sys.Fs } {
+    let window = ui.Window.open(WINDOW_W, WINDOW_H, "Fractal Atlas", .Dark, ui.SurfaceMode.Standard {})
+    if !window.is_open() { return 2 }
+    defer window.close()
+    let _ = window.set_min_size(880.0, 460.0)
+
+    let scene = ui.Scene.open<Msg>(64, WINDOW_W, WINDOW_H)
+    scene.set_frame_rate(.High)
+    let handle = if window.has_cap(ui.CAP_EXTERNAL_TEX) { MetalKernel.open() } else { 0 }
+    defer MetalKernel.close(handle)
+    let gpu = MetalRenderer { handle, available: handle != 0 }
+    let events = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let text = ui.OutlineText { advance: 8.5 }
+    let state = Explorer {}
+    reset(mut state)
+    let open = true
+    while open {
+        let vp = scene.vp()
+        let pixels = window.pixel_size()
+        let pixel_scale = if pixels.w > 0 && vp.w > 0.0 { pixels.w.to_f64() / vp.w.to_f64() } else { 2.0 }
+        if refresh(mut state, mut gpu, mut window, vp, pixel_scale) { scene.invalidate() }
+
+        if state.save {
+            state.save = false
+            state.status = export_image(requested_frame(state, vp, pixel_scale)) catch {
+                ui.desktop.Error.Unsupported => "Save dialog unavailable",
+                ui.desktop.Error.InvalidUrl { .. } => "Could not open the save dialog",
+                ui.desktop.Error.InvalidInput { .. } => "Could not open the save dialog",
+                ui.desktop.Error.Failed { .. } => "Could not open the save dialog",
+                image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => "Could not encode the image",
+                std.sys.IoError { .. } => "Could not write the file",
+            }
+            scene.invalidate()
+        }
+
+        let frame = scene.step_with(state, mut window, text, draw)
+        if !(frame is .Idle) {
+            let _ = window.present(mut scene, frame, scene.wants_frame())
+        }
+        let incoming = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
+        let wait: u64 = if gpu.pending.is_some() { 1 } else { 12 }
+        open = window.poll_inputs_with(wait, mut incoming, mut scene, mut state, text, draw, on)
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, ui.MacUnsafeHost, MetalKernel, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.Host } { run() }
+}

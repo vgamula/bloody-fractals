@@ -1,0 +1,19 @@
+Package {
+    name: "fractal_desktop"
+    version: "0.1.0"
+    entry: "fractal_desktop.main"
+    deps: [
+        Dep { name: "bloody_fractals", source: .Path { path: ".." } },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true },
+        Dep { name: "image", source: .Blood },
+    ]
+    ffi: Ffi {
+        symbols: ["fractal_metal_open", "fractal_metal_close", "fractal_metal_submit", "fractal_metal_take"]
+        macos: Link {
+            c_sources: ["metal.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["Foundation", "Metal"]
+        }
+    }
+}

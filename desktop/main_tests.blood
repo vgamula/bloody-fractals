@@ -1,0 +1,56 @@
+namespace fractal_desktop
+
+test "Scrolling keeps the complex point under the pointer fixed" {
+    let s = Explorer {}
+    reset(mut s)
+    let w = 1000.0f32
+    let h = 560.0f32
+    let x = 820.0f32
+    let y = 140.0f32
+    let dx = (x - w * 0.5).to_f64()
+    let dy = (y - h * 0.5).to_f64() * bloody_fractals.preset(s.fractal).y_direction
+    let before = logical_step(s, w, h)
+    let point = Point { x: s.x + dx * before, y: s.y + dy * before }
+    let _ = on(mut s, .Wheel { delta: -90.0, x, y, w, h }, ui.Cmds.new<Msg>())
+    let after = logical_step(s, w, h)
+    assert s.zoom > 1.0
+    assert std.f64.abs(point.x - (s.x + dx * after)) < 0.000000000001
+    assert std.f64.abs(point.y - (s.y + dy * after)) < 0.000000000001
+}
+
+test "A result from a reversed zoom is skipped" {
+    let s = Explorer {}
+    reset(mut s)
+    let size = ui.Size { w: 1000.0, h: 760.0 }
+    let shown = requested_frame(s, size, 2.0)
+    s.zoom = 8.0
+    let pending = requested_frame(s, size, 2.0)
+    s.zoom = 4.0
+    let target = requested_frame(s, size, 2.0)
+    assert !closest_completed(pending, target, .Some(shown))
+    assert closest_completed(target, target, .Some(shown))
+    s.zoom = 1000000.0
+    assert supports_metal(requested_frame(s, size, 2.0))
+}
+
+test "The native plot routes dragging and scrolling to the camera" {
+    let s = Explorer {}
+    reset(mut s)
+    let scene = ui.Scene.open<Msg>(64, WINDOW_W, WINDOW_H)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let .Some(rect) = scene.rect_of(ui.key("explorer").child("plot")) else {
+        assert false
+        return
+    }
+    let x = rect.x + rect.w * 0.5
+    let y = rect.y + rect.h * 0.5
+    let start_x = s.x
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Move { x: x + 80.0, y }, draw, on)
+    assert s.x < start_x
+    scene.input_with(mut s, .Up { x: x + 80.0, y }, draw, on)
+    assert s.drag_origin.is_none()
+    scene.input_with(mut s, .Wheel { x, y, dy: -100.0 }, draw, on)
+    assert s.zoom > 1.0
+}
