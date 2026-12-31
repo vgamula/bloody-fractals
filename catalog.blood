@@ -22,15 +22,15 @@ struct Preset {
 }
 
 @derive(std.Json)
-struct PalettePreview {
+struct PaletteInfo {
     name: str
-    stops: Vec<u32>
+    colors: Vec<u32>
 }
 
 @derive(std.Json)
 struct Catalog {
     fractals: Vec<Preset>
-    palettes: Vec<PalettePreview>
+    palettes: Vec<PaletteInfo>
 }
 
 fn y_direction(fractal: Fractal) -> f64 {
@@ -80,15 +80,18 @@ fn catalog_json() -> str {
     for fractal in FRACTALS {
         fractals.push(preset(fractal))
     }
-    let palettes: Vec<PalettePreview> = []
+    let palettes: Vec<PaletteInfo> = []
     for palette in PALETTES {
         let name = match palette {
             .Ember => "Ember",
             .Glacier => "Glacier",
             .Orchid => "Orchid",
         }
-        let ramp = colors(palette)
-        palettes.push(PalettePreview { name, stops: [ramp[3], ramp[6], ramp[9]] })
+        let ramp: Vec<u32> = []
+        for color in colors(palette) {
+            ramp.push(color)
+        }
+        palettes.push(PaletteInfo { name, colors: move ramp })
     }
     std.json.encode(Catalog { fractals: move fractals, palettes: move palettes })
 }

@@ -1,6 +1,6 @@
 # Fractal Atlas
 
-A small browser app for exploring the Mandelbrot Set, Julia Set, and Burning Ship. [Blood](https://github.com/anomalyco/blood) defines the presets and palettes, computes escape times, and writes RGBA pixels. A browser worker calls the compiled WebAssembly module while the page handles Canvas rendering and input.
+A small browser app for exploring the Mandelbrot Set, Julia Set, and Burning Ship. The viewport renders on the GPU with WebGL2. [Blood](https://github.com/anomalyco/blood) defines the presets and palettes and renders thumbnails in a WebAssembly worker. The worker also renders the viewport when WebGL2 is unavailable or a zoom needs more precision.
 
 ## Run locally
 

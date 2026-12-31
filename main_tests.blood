@@ -75,5 +75,12 @@ test "The command-line catalog preserves the renderer's preset order" {
             assert catalog.fractals[i].slug == preset(FRACTALS[i]).slug
             assert catalog.fractals[i].palette.to_u64() < PALETTES.len()
         }
+        for i in 0..PALETTES.len() {
+            let ramp = colors(PALETTES[i])
+            assert catalog.palettes[i].colors.len() == ramp.len()
+            for stop in 0..ramp.len() {
+                assert catalog.palettes[i].colors[stop] == ramp[stop]
+            }
+        }
     }
 }

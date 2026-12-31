@@ -1,4 +1,7 @@
+import { createGpuRenderer } from "./gpu-renderer.js";
+
 const canvas = document.querySelector("#fractal");
+const gpuCanvas = document.querySelector("#fractal-gpu");
 const stage = document.querySelector("#stage");
 const gallery = document.querySelector("#gallery");
 const controls = document.querySelector(".controls");
@@ -34,6 +37,7 @@ let thumbnailJobs;
 let drag;
 let frameRequest;
 let viewport;
+let gpu;
 let paintedFrame;
 let renderMode = "full";
 let settleTimer;
@@ -73,7 +77,9 @@ function initializeCatalog(catalog) {
   name.textContent = selected.name;
   formula.textContent = selected.formula;
   palette = selected.palette;
-  palettes = catalog.palettes.map(({ name, stops }, index) => {
+  const ramps = catalog.palettes.map(({ colors }) => colors);
+  gpu = createGpuRenderer(gpuCanvas, ramps);
+  palettes = catalog.palettes.map(({ name, colors }, index) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "palette";
@@ -81,8 +87,8 @@ function initializeCatalog(catalog) {
     button.setAttribute("aria-pressed", String(index === palette));
 
     const swatch = document.createElement("span");
-    const colors = stops.map((color) => `#${color.toString(16).padStart(6, "0")}`);
-    swatch.style.backgroundImage = `linear-gradient(90deg, ${colors.join(", ")})`;
+    const stops = [colors[3], colors[6], colors[9]].map((color) => `#${color.toString(16).padStart(6, "0")}`);
+    swatch.style.backgroundImage = `linear-gradient(90deg, ${stops.join(", ")})`;
     button.append(swatch, name);
     button.addEventListener("click", () => selectPalette(index));
     paletteList.append(button);
@@ -130,20 +136,25 @@ renderer.onmessage = ({ data: result }) => {
     if (canvas.width !== frame.width) canvas.width = frame.width;
     if (canvas.height !== frame.height) canvas.height = frame.height;
     context.putImageData(image, 0, 0);
-    paintedFrame = frame;
     if (frame.mode !== "preview") canvas.style.transform = "";
+    presentFrame(frame, false);
     positionPaintedFrame();
-    message.hidden = true;
-    exportButton.disabled = frame.mode === "preview" || frame.revision !== revision;
-    if (!exportButton.disabled) renderMode = "full";
   }
   sendNextJob();
 };
 
+function presentFrame(frame, onGpu) {
+  paintedFrame = { ...frame, onGpu };
+  gpuCanvas.hidden = !onGpu;
+  message.hidden = true;
+  exportButton.disabled = frame.mode === "preview" || frame.revision !== revision;
+  if (!exportButton.disabled) renderMode = "full";
+}
+
 function canPaintFrame(frame) {
+  if (frame.revision <= (paintedFrame?.revision ?? -1)) return false;
   if (frame.revision === revision) return true;
-  if (frame.kind !== kind || frame.palette !== palette ||
-      frame.revision <= (paintedFrame?.revision ?? -1)) return false;
+  if (frame.kind !== kind || frame.palette !== palette) return false;
   if (renderMode === "preview") return frame.zoom === camera.zoom;
   if (renderMode !== "zoom" || frame.mode !== "zoom") return false;
 
@@ -165,7 +176,7 @@ function unitsPerPixel(width, height) {
 }
 
 function positionPaintedFrame() {
-  if (!paintedFrame || !viewport) return;
+  if (!paintedFrame || paintedFrame.onGpu || !viewport) return;
   const frame = paintedFrame;
   if (frame.kind !== kind || (frame.mode !== "preview" && frame.revision === revision)) {
     canvas.style.transform = "";
@@ -200,32 +211,43 @@ function scheduleRender() {
   pendingJob = undefined;
   exportButton.disabled = true;
   if (frameRequest) return;
+  frameRequest = requestAnimationFrame(renderView);
+}
 
-  frameRequest = requestAnimationFrame(() => {
-    frameRequest = undefined;
-    const width = stage.clientWidth;
-    const height = stage.clientHeight;
-    if (width < 1 || height < 1) return;
-    viewport = { width, height };
-    updateReadouts();
+function frameAtResolution(ratio, overscan = 1) {
+  const width = Math.max(1, Math.round(viewport.width * ratio * overscan));
+  const height = Math.max(1, Math.round(viewport.height * ratio * overscan));
+  return {
+    revision, mode: renderMode, width, height, kind, palette, x: camera.x, y: camera.y,
+    zoom: camera.zoom, scale: unitsPerPixel(width, height) * overscan,
+    yDirection: fractals[kind].y_direction,
+    iterations: renderMode === "preview" ? Math.min(maxIterations, PREVIEW_MAX_ITERATIONS) : maxIterations,
+  };
+}
+
+function renderView() {
+  frameRequest = undefined;
+  if (failed) return;
+  const width = stage.clientWidth;
+  const height = stage.clientHeight;
+  if (width < 1 || height < 1) return;
+  viewport = { width, height };
+  updateReadouts();
+
+  const longestSide = Math.max(width, height);
+  const full = frameAtResolution(Math.min(devicePixelRatio, MAX_RENDER_SIDE / longestSide));
+  if (gpu?.supports(full)) {
+    if (!gpu.tryDraw(full)) {
+      frameRequest = requestAnimationFrame(renderView);
+      return;
+    }
+    presentFrame(full, true);
+  } else {
     positionPaintedFrame();
-
-    const longestSide = Math.max(width, height);
-    const preview = renderMode === "preview";
-    const overscan = preview ? PREVIEW_OVERSCAN : 1;
-    const ratio = preview
-      ? Math.min(0.65, PREVIEW_MAX_PIXELS / (longestSide * overscan))
-      : Math.min(devicePixelRatio, MAX_RENDER_SIDE / longestSide);
-    const renderWidth = Math.max(1, Math.round(width * ratio * overscan));
-    const renderHeight = Math.max(1, Math.round(height * ratio * overscan));
-    pendingJob = {
-      revision, mode: renderMode, width: renderWidth, height: renderHeight,
-      kind, palette, x: camera.x, y: camera.y, zoom: camera.zoom,
-      scale: unitsPerPixel(renderWidth, renderHeight) * overscan,
-      iterations: preview ? Math.min(maxIterations, PREVIEW_MAX_ITERATIONS) : maxIterations,
-    };
-    sendNextJob();
-  });
+    const previewRatio = Math.min(0.65, PREVIEW_MAX_PIXELS / (longestSide * PREVIEW_OVERSCAN));
+    pendingJob = renderMode === "preview" ? frameAtResolution(previewRatio, PREVIEW_OVERSCAN) : full;
+  }
+  sendNextJob();
 }
 
 function renderFullView(mode = "full") {
@@ -343,7 +365,7 @@ iterations.addEventListener("input", () => {
 
 exportButton.addEventListener("click", () => {
   const filename = `${fractals[kind].slug}.png`;
-  canvas.toBlob((blob) => {
+  const save = (blob) => {
     if (!blob) return;
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -351,7 +373,14 @@ exportButton.addEventListener("click", () => {
     link.download = filename;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-  });
+  };
+  if (paintedFrame.onGpu) gpu?.snapshot(paintedFrame, save);
+  else canvas.toBlob(save);
+});
+
+gpuCanvas.addEventListener("webglcontextlost", () => {
+  gpu = undefined;
+  scheduleRender();
 });
 
 new ResizeObserver(scheduleRender).observe(stage);
