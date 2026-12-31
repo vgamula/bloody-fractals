@@ -18,6 +18,7 @@ const renderer = new Worker(new URL("./render-worker.js", import.meta.url), { ty
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 1_000_000;
+const MAX_RENDER_SIDE = 2048;
 const PREVIEW_OVERSCAN = 1.2;
 const PREVIEW_MAX_PIXELS = 560;
 const PREVIEW_MAX_ITERATIONS = 256;
@@ -34,7 +35,7 @@ let drag;
 let frameRequest;
 let viewport;
 let paintedFrame;
-let preview = false;
+let renderMode = "full";
 let settleTimer;
 let revision = 0;
 let currentJob;
@@ -123,21 +124,34 @@ renderer.onmessage = ({ data: result }) => {
   if (result.thumbnail !== undefined) {
     const image = new ImageData(result.pixels, result.width, result.height);
     cards[result.thumbnail].preview.getContext("2d").putImageData(image, 0, 0);
-  } else if (result.revision === revision ||
-      (preview && result.kind === kind && result.palette === palette &&
-        result.revision > (paintedFrame?.revision ?? -1))) {
+  } else if (canPaintFrame(result)) {
     const { pixels, ...frame } = result;
     const image = new ImageData(pixels, frame.width, frame.height);
     if (canvas.width !== frame.width) canvas.width = frame.width;
     if (canvas.height !== frame.height) canvas.height = frame.height;
     context.putImageData(image, 0, 0);
     paintedFrame = frame;
+    if (frame.mode !== "preview") canvas.style.transform = "";
     positionPaintedFrame();
     message.hidden = true;
-    exportButton.disabled = frame.preview || frame.revision !== revision;
+    exportButton.disabled = frame.mode === "preview" || frame.revision !== revision;
+    if (!exportButton.disabled) renderMode = "full";
   }
   sendNextJob();
 };
+
+function canPaintFrame(frame) {
+  if (frame.revision === revision) return true;
+  if (frame.kind !== kind || frame.palette !== palette ||
+      frame.revision <= (paintedFrame?.revision ?? -1)) return false;
+  if (renderMode === "preview") return frame.zoom === camera.zoom;
+  if (renderMode !== "zoom" || frame.mode !== "zoom") return false;
+
+  // During a zoom burst, show completed frames that move toward the requested scale.
+  const shownZoom = paintedFrame?.zoom ?? camera.zoom;
+  return frame.zoom >= Math.min(shownZoom, camera.zoom) &&
+    frame.zoom <= Math.max(shownZoom, camera.zoom);
+}
 
 function sendNextJob() {
   if (failed || currentJob || frameRequest) return;
@@ -153,12 +167,15 @@ function unitsPerPixel(width, height) {
 function positionPaintedFrame() {
   if (!paintedFrame || !viewport) return;
   const frame = paintedFrame;
-  if (frame.kind !== kind || (!frame.preview && frame.revision === revision)) {
+  if (frame.kind !== kind || (frame.mode !== "preview" && frame.revision === revision)) {
     canvas.style.transform = "";
     return;
   }
 
-  // Reproject the last image around the viewport center while Blood calculates the next one.
+  // Keep the current pixels at their displayed scale until the zoom render arrives.
+  if (renderMode === "zoom" || frame.zoom !== camera.zoom) return;
+
+  // Reproject the last image while panning at the same zoom.
   const { width, height } = viewport;
   const scale = unitsPerPixel(width, height);
   const dx = (frame.x - camera.x) / scale;
@@ -194,14 +211,16 @@ function scheduleRender() {
     positionPaintedFrame();
 
     const longestSide = Math.max(width, height);
+    const preview = renderMode === "preview";
     const overscan = preview ? PREVIEW_OVERSCAN : 1;
     const ratio = preview
       ? Math.min(0.65, PREVIEW_MAX_PIXELS / (longestSide * overscan))
-      : Math.min(devicePixelRatio, 1.5, 1600 / longestSide);
+      : Math.min(devicePixelRatio, MAX_RENDER_SIDE / longestSide);
     const renderWidth = Math.max(1, Math.round(width * ratio * overscan));
     const renderHeight = Math.max(1, Math.round(height * ratio * overscan));
     pendingJob = {
-      revision, preview, width: renderWidth, height: renderHeight, kind, palette, x: camera.x, y: camera.y,
+      revision, mode: renderMode, width: renderWidth, height: renderHeight,
+      kind, palette, x: camera.x, y: camera.y, zoom: camera.zoom,
       scale: unitsPerPixel(renderWidth, renderHeight) * overscan,
       iterations: preview ? Math.min(maxIterations, PREVIEW_MAX_ITERATIONS) : maxIterations,
     };
@@ -209,14 +228,14 @@ function scheduleRender() {
   });
 }
 
-function renderFullView() {
+function renderFullView(mode = "full") {
   clearTimeout(settleTimer);
-  preview = false;
+  renderMode = mode;
   scheduleRender();
 }
 
 function renderInteraction() {
-  preview = true;
+  renderMode = "preview";
   clearTimeout(settleTimer);
   if (!drag) settleTimer = setTimeout(renderFullView, SETTLE_MS);
   scheduleRender();
@@ -257,7 +276,7 @@ function zoomAt(factor, clientX, clientY) {
     camera.y += (clientY - bounds.top - stage.clientTop - height / 2) * change * fractals[kind].y_direction;
   }
   camera.zoom = nextZoom;
-  renderInteraction();
+  renderFullView("zoom");
 }
 
 function pan(dx, dy) {
@@ -295,7 +314,7 @@ stage.addEventListener("lostpointercapture", (event) => {
   if (drag?.id !== event.pointerId) return;
   stage.classList.remove("dragging");
   drag = undefined;
-  if (preview) renderFullView();
+  if (renderMode === "preview") renderFullView();
 });
 
 canvas.addEventListener("keydown", (event) => {
