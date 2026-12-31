@@ -1,0 +1,79 @@
+namespace bloody_fractals
+
+test "Mandelbrot interior and exterior points" {
+    assert orbit(.Mandelbrot, Complex { re: 0.0, im: 0.0 }, 64) is .WithinLimit
+    assert orbit(.Mandelbrot, Complex { re: -1.0, im: 0.0 }, 64) is .WithinLimit
+    assert orbit(.Mandelbrot, Complex { re: 2.0, im: 0.0 }, 64) is .Escaped(_)
+}
+
+test "A negative smooth value still describes an escape" {
+    let outcome = orbit(.Julia, Complex { re: 32.0, im: 0.0 }, 64)
+    let .Escaped(value) = outcome else {
+        assert false
+        return
+    }
+    assert value < 0.0
+}
+
+test "Burning Ship and Mandelbrot follow different orbits" {
+    let point = Complex { re: -1.8, im: -0.04 }
+    let distinct = match (orbit(.BurningShip, point, 128), orbit(.Mandelbrot, point, 128)) {
+        (.WithinLimit, .WithinLimit) => false,
+        (.Escaped(a), .Escaped(b)) => a != b,
+        _ => true,
+    }
+    assert distinct
+}
+
+test "Mandelbrot orbits mirror across the real axis" (seed: u64, mut tape: std.Tape) {
+    let re = tape.pick(401).to_f64() / 100.0 - 2.0
+    let im = tape.pick(201).to_f64() / 100.0
+    let limit = Iterations(tape.uint_span(1, 512).to_u32())
+    let upper = orbit(.Mandelbrot, Complex { re, im }, limit)
+    let lower = orbit(.Mandelbrot, Complex { re, im: -im }, limit)
+    assert same_orbit(upper, lower)
+}
+
+fn same_orbit(left: Orbit, right: Orbit) -> bool {
+    match (left, right) {
+        (.WithinLimit, .WithinLimit) => true,
+        (.Escaped(a), .Escaped(b)) => a == b,
+        _ => false,
+    }
+}
+
+test "SIMD lanes match scalar orbits" (seed: u64, mut tape: std.Tape) {
+    let left = tape.pick(801).to_f64() / 200.0 - 2.0
+    let right = left + tape.uint_span(1, 20).to_f64() / 200.0
+    let im = tape.pick(601).to_f64() / 200.0 - 1.5
+    let limit = Iterations(tape.uint_span(1, 512).to_u32())
+    let identical = true
+    for fractal in FRACTALS {
+        let (a, b) = orbit_pair(fractal, left, right, im, limit)
+        identical = identical && same_orbit(a, orbit(fractal, Complex { re: left, im }, limit)) &&
+            same_orbit(b, orbit(fractal, Complex { re: right, im }, limit))
+    }
+    assert identical
+}
+
+test "Odd-width rows include the scalar tail pixel" {
+    let pixels: [u8; 24] = [0; 24]
+    let rendered = render_rgba(mut pixels, 3, 2, 1, 1, 0.0, 0.0, 1.0, 192)
+    assert rendered == 1
+    assert pixels[11] == 255 && pixels[23] == 255
+}
+
+test "The command-line catalog preserves the renderer's preset order" {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.push_arg("--catalog")
+        main()?
+        let text = std.sys.Stdio.Capture.stdout_text()?
+        let catalog = std.json.decode<Catalog>(text)?
+        assert catalog.fractals.len() == FRACTALS.len()
+        assert catalog.palettes.len() == PALETTES.len()
+        for i in 0..FRACTALS.len() {
+            assert catalog.fractals[i].slug == preset(FRACTALS[i]).slug
+            assert catalog.fractals[i].palette.to_u64() < PALETTES.len()
+        }
+    }
+}

@@ -1,0 +1,107 @@
+namespace bloody_fractals
+
+@derive(Copy, Eq)
+enum Fractal { Mandelbrot, Julia, BurningShip }
+
+@derive(Copy)
+enum Palette { Ember, Glacier, Orchid }
+
+const FRACTALS: [Fractal; 3] = [.Mandelbrot, .Julia, .BurningShip]
+const PALETTES: [Palette; 3] = [.Ember, .Glacier, .Orchid]
+
+@derive(std.Json)
+struct Preset {
+    name: str
+    slug: str
+    formula: str
+    x: f64
+    y: f64
+    span: f64
+    palette: u32
+    y_direction: f64
+}
+
+@derive(std.Json)
+struct PalettePreview {
+    name: str
+    stops: Vec<u32>
+}
+
+@derive(std.Json)
+struct Catalog {
+    fractals: Vec<Preset>
+    palettes: Vec<PalettePreview>
+}
+
+fn y_direction(fractal: Fractal) -> f64 {
+    match fractal {
+        .BurningShip => 1.0,
+        .Mandelbrot | .Julia => -1.0,
+    }
+}
+
+fn preset(fractal: Fractal) -> Preset {
+    let direction = y_direction(fractal)
+    match fractal {
+        .Mandelbrot => Preset {
+            name: "Mandelbrot Set", slug: "mandelbrot", formula: "z → z² + c",
+            x: -0.55, y: 0.0, span: 3.45, palette: 0, y_direction: direction,
+        },
+        .Julia => Preset {
+            name: "Julia Set", slug: "julia", formula: "z → z² − 0.8 + 0.156i",
+            x: 0.0, y: 0.0, span: 3.65, palette: 1, y_direction: direction,
+        },
+        .BurningShip => Preset {
+            name: "Burning Ship", slug: "burning-ship", formula: "z → (|Re z| + i|Im z|)² + c",
+            x: -1.745, y: -0.052, span: 0.25, palette: 2, y_direction: direction,
+        },
+    }
+}
+
+fn colors(palette: Palette) -> [u32; 11] {
+    match palette {
+        .Ember => [
+            0x070811, 0x120e24, 0x211331, 0x3f1843, 0x701d52, 0xaa2b61,
+            0xe54a68, 0xff835d, 0xffb46d, 0xffdb9c, 0xfff2cd,
+        ],
+        .Glacier => [
+            0x060a14, 0x0d172c, 0x102844, 0x183965, 0x1c5185, 0x2468a5,
+            0x328cc6, 0x56b8dd, 0x82dedf, 0xb2f2ed, 0xe4fbf6,
+        ],
+        .Orchid => [
+            0x0b0818, 0x18102c, 0x291640, 0x3e1d62, 0x581e86, 0x7a2ca8,
+            0x9c48c8, 0xbd67df, 0xe690e5, 0xfab9e1, 0xffe7f1,
+        ],
+    }
+}
+
+fn catalog_json() -> str {
+    let fractals: Vec<Preset> = []
+    for fractal in FRACTALS {
+        fractals.push(preset(fractal))
+    }
+    let palettes: Vec<PalettePreview> = []
+    for palette in PALETTES {
+        let name = match palette {
+            .Ember => "Ember",
+            .Glacier => "Glacier",
+            .Orchid => "Orchid",
+        }
+        let ramp = colors(palette)
+        palettes.push(PalettePreview { name, stops: [ramp[3], ramp[6], ramp[9]] })
+    }
+    std.json.encode(Catalog { fractals: move fractals, palettes: move palettes })
+}
+
+// Return the required length even when the caller's buffer is too small.
+@export("write_catalog_json")
+pub fn write_catalog_json(mut bytes: [u8]) -> u32 {
+    let json = catalog_json()
+    let length = json.len()
+    if bytes.len() >= length {
+        for i in 0..length {
+            bytes[i] = json.byte(i)
+        }
+    }
+    length.to_u32()
+}

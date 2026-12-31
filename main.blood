@@ -1,0 +1,214 @@
+namespace bloody_fractals
+
+type Dimension = u32 where self >= 1 && self <= 2048
+type Iterations = u32 where self >= 1 && self <= 1024
+
+@derive(Copy)
+struct Complex { re: f64, im: f64 }
+
+const ORIGIN: Complex = Complex { re: 0.0, im: 0.0 }
+
+@derive(Copy)
+struct View {
+    center: Complex
+    units_per_pixel: f64
+    width: Dimension
+    height: Dimension
+}
+
+@derive(Copy)
+enum Orbit {
+    WithinLimit
+    Escaped(f64)
+}
+
+fn mandelbrot_interior(re: f64, im: f64) -> bool {
+    // Points in the main cardioid and period-two bulb never escape.
+    let a = re - 0.25
+    let ii = im * im
+    let q = a * a + ii
+    let bulb = re + 1.0
+    q * (q + a) <= 0.25 * ii || bulb * bulb + ii <= 0.0625
+}
+
+fn escaped(step: u32, magnitude: f64) -> Orbit {
+    // Fractional escape times smooth out integer iteration bands.
+    .Escaped(step.to_f64() + 1.0 - std.f64.log2(0.5 * std.f64.log2(magnitude)))
+}
+
+fn continue_orbit(initial: Complex, c: Complex, burning_ship: bool, start: u32, limit: Iterations) -> Orbit {
+    let z = initial
+    let count: u32 = limit
+    for step in start..count {
+        let rr = z.re * z.re
+        let ii = z.im * z.im
+        let magnitude = rr + ii
+        if magnitude > 256.0 {
+            return escaped(step, magnitude)
+        }
+
+        let cross = 2.0 * z.re * z.im
+        z.im = (if burning_ship { std.f64.abs(cross) } else { cross }) + c.im
+        z.re = rr - ii + c.re
+    }
+    .WithinLimit
+}
+
+fn orbit(fractal: Fractal, point: Complex, limit: Iterations) -> Orbit {
+    if fractal == .Mandelbrot && mandelbrot_interior(point.re, point.im) {
+        return .WithinLimit
+    }
+    let (z, c) = match fractal {
+        .Julia => (point, Complex { re: -0.8, im: 0.156 }),
+        .Mandelbrot | .BurningShip => (ORIGIN, point),
+    }
+    continue_orbit(z, c, fractal == .BurningShip, 0, limit)
+}
+
+fn orbit_pair(fractal: Fractal, left: f64, right: f64, im: f64, limit: Iterations) -> (Orbit, Orbit) {
+    if fractal == .Mandelbrot {
+        let left_inside = mandelbrot_interior(left, im)
+        let right_inside = mandelbrot_interior(right, im)
+        if left_inside && right_inside {
+            return (.WithinLimit, .WithinLimit)
+        }
+        if left_inside {
+            return (.WithinLimit, continue_orbit(ORIGIN, Complex { re: right, im }, false, 0, limit))
+        }
+        if right_inside {
+            return (continue_orbit(ORIGIN, Complex { re: left, im }, false, 0, limit), .WithinLimit)
+        }
+    }
+
+    // WebAssembly SIMD128 fits two f64 lanes, one for each adjacent pixel.
+    let zero = std.simd.f64x2.splat(0.0)
+    let point_re = std.simd.f64x2.from_array([left, right])
+    let point_im = std.simd.f64x2.splat(im)
+    let (zr, zi, cr, ci) = match fractal {
+        .Julia => (point_re, point_im, std.simd.f64x2.splat(-0.8), std.simd.f64x2.splat(0.156)),
+        .Mandelbrot | .BurningShip => (zero, zero, point_re, point_im),
+    }
+    let burning_ship = fractal == .BurningShip
+    let two = std.simd.f64x2.splat(2.0)
+    let bailout = std.simd.f64x2.splat(256.0)
+    let count: u32 = limit
+
+    for step in 0u32..count {
+        let rr = zr * zr
+        let ii = zi * zi
+        let magnitude = rr + ii
+        let mask = std.simd.boolx2.bitmask(magnitude > bailout)
+        if mask != 0 {
+            // Once a lane escapes, continue only the remaining orbit.
+            let a = if (mask & 1) != 0 {
+                escaped(step, std.simd.f64x2.lane(magnitude, 0))
+            } else {
+                continue_orbit(
+                    Complex { re: std.simd.f64x2.lane(zr, 0), im: std.simd.f64x2.lane(zi, 0) },
+                    Complex { re: std.simd.f64x2.lane(cr, 0), im: std.simd.f64x2.lane(ci, 0) },
+                    burning_ship, step, limit,
+                )
+            }
+            let b = if (mask & 2) != 0 {
+                escaped(step, std.simd.f64x2.lane(magnitude, 1))
+            } else {
+                continue_orbit(
+                    Complex { re: std.simd.f64x2.lane(zr, 1), im: std.simd.f64x2.lane(zi, 1) },
+                    Complex { re: std.simd.f64x2.lane(cr, 1), im: std.simd.f64x2.lane(ci, 1) },
+                    burning_ship, step, limit,
+                )
+            }
+            return (a, b)
+        }
+
+        let cross = two * zr * zi
+        zi = (if burning_ship { std.simd.f64x2.abs(cross) } else { cross }) + ci
+        zr = rr - ii + cr
+    }
+    (.WithinLimit, .WithinLimit)
+}
+
+fn channel(a: u32, b: u32, shift: u32, mix: f64) -> u8 {
+    let start = ((a >> shift) & 255).to_f64()
+    let end = ((b >> shift) & 255).to_f64()
+    (start + (end - start) * mix).to_u8()
+}
+
+@inline(always)
+fn paint(mut rgba: [u8], index: u64, ramp: [u32; 11], result: Orbit) {
+    match result {
+        .WithinLimit => {
+            rgba[index] = 5
+            rgba[index + 1] = 5
+            rgba[index + 2] = 12
+        },
+        .Escaped(steps) => {
+            let t = std.num.min(std.f64.log2(1.0 + std.num.max(steps, 0.0)) * 1.35, 10.0)
+            let band = t.to_u64()
+            let a = ramp[band]
+            let b = ramp[std.num.min(band + 1, 10)]
+            let mix = t - band.to_f64()
+            rgba[index] = channel(a, b, 16, mix)
+            rgba[index + 1] = channel(a, b, 8, mix)
+            rgba[index + 2] = channel(a, b, 0, mix)
+        },
+    }
+    rgba[index + 3] = 255
+}
+
+fn draw(mut rgba: [u8], camera: View, fractal: Fractal, palette: Palette, limit: Iterations) {
+    let ramp = colors(palette)
+    let width: u32 = camera.width
+    let height: u32 = camera.height
+    let dx = width.to_f64() * 0.5
+    let dy = height.to_f64() * 0.5
+    let y_step = y_direction(fractal) * camera.units_per_pixel
+    let index: u64 = 0
+
+    for row in 0u32..height {
+        let im = camera.center.im + (row.to_f64() + 0.5 - dy) * y_step
+        for pair in 0u32..(width / 2) {
+            let column = pair * 2
+            let left = camera.center.re + (column.to_f64() + 0.5 - dx) * camera.units_per_pixel
+            let right = camera.center.re + ((column + 1).to_f64() + 0.5 - dx) * camera.units_per_pixel
+            let (a, b) = orbit_pair(fractal, left, right, im, limit)
+            paint(mut rgba, index, ramp, a)
+            paint(mut rgba, index + 4, ramp, b)
+            index += 8
+        }
+        if width % 2 != 0 {
+            let re = camera.center.re + ((width - 1).to_f64() + 0.5 - dx) * camera.units_per_pixel
+            paint(mut rgba, index, ramp, orbit(fractal, Complex { re, im }, limit))
+            index += 4
+        }
+    }
+}
+
+@export("render_rgba")
+pub fn render_rgba(
+    mut rgba: [u8], width: u32, height: u32, kind: u32, palette: u32,
+    center_x: f64, center_y: f64, units_per_pixel: f64, limit: u32,
+) -> u32 {
+    let .Some(w) = Dimension.check(width) else { return 0 }
+    let .Some(h) = Dimension.check(height) else { return 0 }
+    let .Some(iterations) = Iterations.check(limit) else { return 0 }
+    if kind.to_u64() >= FRACTALS.len() || palette.to_u64() >= PALETTES.len() ||
+        rgba.len() != width.to_u64() * height.to_u64() * 4 ||
+        !std.f64.is_finite(center_x) || !std.f64.is_finite(center_y) ||
+        !std.f64.is_finite(units_per_pixel) || units_per_pixel <= 0.0 {
+        return 0
+    }
+
+    let camera = View { center: Complex { re: center_x, im: center_y }, units_per_pixel, width: w, height: h }
+    draw(mut rgba, camera, FRACTALS[kind.to_u64()], PALETTES[palette.to_u64()], iterations)
+    1
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() == 1 && args[0] == "--catalog" {
+        std.sys.Stdio.write_out("${catalog_json()}\n")?
+    } else {
+        std.sys.Stdio.write_out("Run ./start.sh to explore fractals in the browser, or blood run -- --catalog for the presets.\n")?
+    }
+}
