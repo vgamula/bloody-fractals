@@ -41,4 +41,4 @@ Make uses the compiler and linker in `core/.toolchain/` when present. On a fresh
 ## Blood showcase
 
 Run `make check test lint` to verify the renderer, desktop app, and HTTP server.
-For source examples, the full test inventory, and hardware verification, see the [Blood showcase](BLOOD.md).
+For source examples, the full test inventory, and hardware verification, see the [Blood showcase](../README.md#blood-showcase).
