@@ -6,6 +6,5 @@
 *.exp
 *.o
 *.obj
-/bloody_fractals
+/.build/
 /.toolchain/
-/web/fractals.wasm

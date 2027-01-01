@@ -3,7 +3,7 @@ let modulePromise;
 
 async function loadRenderer() {
   const response = await fetch("./fractals.wasm");
-  if (!response.ok) throw new Error("Could not load fractals.wasm. Run ./start.sh to build it.");
+  if (!response.ok) throw new Error("Could not load fractals.wasm. Run make -C web build from the repository root.");
   const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
   const renderer = instance.exports;
   renderer.__wasm_call_ctors?.();
