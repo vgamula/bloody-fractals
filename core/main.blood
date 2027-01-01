@@ -217,6 +217,6 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     if args.len() == 1 && args[0] == "--catalog" {
         std.sys.Stdio.write_out("${catalog_json()}\n")?
     } else {
-        std.sys.Stdio.write_out("From the repository root, run make -C web run or make -C desktop run. Use --catalog to print the presets.\n")?
+        std.sys.Stdio.write_out("From the repository root, run make server or make desktop. Use --catalog to print the presets.\n")?
     }
 }
