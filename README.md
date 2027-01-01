@@ -14,3 +14,4 @@ make desktop  # Build and open the macOS app
 For the browser app, open [localhost:8000](http://127.0.0.1:8000/). Run `make help` for more targets.
 
 See the [setup guide](core/README.md) for Blood 0.0.28 installation, build requirements, and package details.
+The [Blood showcase](core/BLOOD.md) maps language features to the code, lists what all 12 tests cover, and records the browser and GPU checks.

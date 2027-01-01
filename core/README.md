@@ -38,10 +38,7 @@ Make uses the compiler and linker in `core/.toolchain/` when present. On a fresh
 - In the browser, focus the canvas to pan with the arrow keys, zoom with **+** and **−**, or reset with **0**.
 - Adjust iterations to change how long the renderer follows each point's orbit. Export the current view as a PNG.
 
-## Blood source
-
-- [main.blood](main.blood) uses refined types for image dimensions and iteration limits. The renderer evaluates neighboring pixels in pairs with Blood's `simd<f64, 2>` vectors and continues in scalar code when one pixel escapes.
-- [catalog.blood](catalog.blood) uses `@derive(std.Json)` to generate the preset catalog the browser reads. `make catalog` prints the same catalog.
-- [main_tests.blood](main_tests.blood) uses `std.Tape` to generate points for a Mandelbrot symmetry property test. A command-line test uses `provide` to supply arguments and capture standard output.
+## Blood showcase
 
 Run `make check test lint` to verify the renderer, desktop app, and HTTP server.
+For source examples, the full test inventory, and hardware verification, see the [Blood showcase](BLOOD.md).
