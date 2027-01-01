@@ -1,0 +1,23 @@
+namespace fractal_web
+
+test "The server delivers the page and WebAssembly with browser content types" {
+    provide { std.sys.MemFs, Assets("/site") } {
+        std.sys.Fs.make_dir_all("/site")?
+        std.sys.write_text("/site/index.html", "<!doctype html><title>Fractal Atlas</title>")?
+        std.sys.Fs.write("/site/fractals.wasm", [0u8, 97, 115, 109, 1, 0, 0, 0])?
+        let index = http.call(.Get, "/")
+        let wasm = http.call(.Get, "/fractals.wasm")
+        assert index.status == 200 && index.content_type.starts_with("text/html")
+        assert wasm.status == 200 && wasm.content_type == "application/wasm"
+        assert http.call(.Head, "/fractals.wasm").status == 200
+    }
+}
+
+test "The server only exposes browser assets" {
+    provide { std.sys.MemFs, Assets("/site") } {
+        std.sys.Fs.make_dir_all("/site")?
+        std.sys.write_text("/site/package.blood", "fixture")?
+        assert http.call(.Get, "/package.blood").status == 404
+        assert http.call(.Post, "/").status == 405
+    }
+}

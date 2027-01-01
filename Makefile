@@ -2,7 +2,6 @@
 .DELETE_ON_ERROR:
 
 PORT ?= 8000
-PYTHON ?= python3
 
 LOCAL_BLOOD := $(abspath core/.toolchain/blood/bin/blood)
 LOCAL_WASM_LD := $(abspath core/.toolchain/wasi-sdk/bin/wasm-ld)
@@ -18,6 +17,7 @@ export BLOOD_WASM_LD
 endif
 
 CORE_SOURCES := core/main.blood core/catalog.blood core/package.blood
+SERVER_SOURCES := web/server.blood web/package.blood web/package.lock
 DESKTOP_WORKSPACE := $(abspath desktop/.build/workspace)
 APP := $(abspath desktop/.build)/Fractal Atlas.app
 CONTENTS := $(APP)/Contents
@@ -39,9 +39,16 @@ help:
 web: server
 
 server: web-build
-	cd web && $(PYTHON) -m http.server "$(PORT)" --bind 127.0.0.1
+	cd web && exec .build/fractal-server "$(PORT)"
 
-web-build: wasm
+web-build: wasm web/.build/fractal-server
+
+web/.build/fractal-server: $(SERVER_SOURCES) | web/.build
+	cd web && "$(BLOOD)" build fractal_web.main -o .build/fractal-server
+	touch "$@"
+
+web/.build:
+	mkdir -p "$@"
 
 wasm: web/fractals.wasm
 
@@ -50,11 +57,13 @@ web/fractals.wasm: core/.build/fractals.wasm
 
 core/.build/fractals.wasm: $(CORE_SOURCES) | core/.build
 	cd core && "$(BLOOD)" build bloody_fractals --target wasm32-unknown --emit cdylib -o .build/fractals.wasm
+	touch "$@"
 
 core-build: core/.build/bloody-fractals
 
 core/.build/bloody-fractals: $(CORE_SOURCES) | core/.build
 	cd core && "$(BLOOD)" build bloody_fractals.main -o .build/bloody-fractals
+	touch "$@"
 
 core/.build:
 	mkdir -p "$@"
@@ -74,6 +83,7 @@ desktop-build: desktop-workspace
 
 check test lint: desktop-workspace
 	cd "$(DESKTOP_WORKSPACE)" && "$(BLOOD)" $@
+	cd web && "$(BLOOD)" $@
 
 # Blood 0.0.28 uses a workspace to resolve the desktop app's local renderer dependency.
 desktop-workspace:
@@ -85,5 +95,5 @@ desktop-workspace:
 	cp -p desktop/package.lock "$(DESKTOP_WORKSPACE)/package.lock"
 
 clean:
-	rm -rf core/.build desktop/.build
+	rm -rf core/.build desktop/.build web/.build
 	rm -f web/fractals.wasm

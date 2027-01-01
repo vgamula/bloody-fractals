@@ -6,7 +6,7 @@ Explore the Mandelbrot Set, Julia Set, and Burning Ship in a native macOS app or
 
 - [core](.) contains the standalone Blood renderer and can build to native code or WebAssembly.
 - [desktop](../desktop) contains the native app. The root Makefile prepares a local Blood workspace under `desktop/.build/` so the app can use the shared renderer.
-- [web](../web) contains the browser app. Its build target compiles the core WebAssembly module without loading the desktop packages.
+- [web](../web) contains the browser app and its Blood HTTP server. Its build target compiles the server and the core WebAssembly module without loading the desktop packages.
 
 Run the Make commands below from the repository root.
 
@@ -26,11 +26,11 @@ The controls and event loop use Blood's native UI toolkit. Metal draws each view
 make server
 ```
 
-Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/). Use `make server PORT=8080` for a different port or `make web-build` to build without starting the server.
+Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/). The [Blood server](../web/server.blood) binds to loopback and serves the browser assets. Use `make server PORT=8080` for a different port or `make web-build` to build without starting the server.
 
 The browser viewport uses WebGL2. The Blood worker renders its thumbnails and handles the viewport when WebGL2 is unavailable or a zoom needs more precision.
 
-Make uses the compiler and linker in `core/.toolchain/` when present. On a fresh checkout, install [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and put `blood` on your PATH. The browser build also needs Clang and `wasm-ld`, and the local server needs Python 3. You can point `BLOOD_WASM_LD` at a linker from the [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases). The build produces `web/fractals.wasm`.
+Make uses the compiler and linker in `core/.toolchain/` when present. On a fresh checkout, install [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and put `blood` on your PATH. The browser build also needs Clang and `wasm-ld`. You can point `BLOOD_WASM_LD` at a linker from the [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases). The build produces `web/fractals.wasm` and `web/.build/fractal-server`. The first server build fetches the pinned Blood HTTP dependencies.
 
 ## Explore
 
@@ -44,4 +44,4 @@ Make uses the compiler and linker in `core/.toolchain/` when present. On a fresh
 - [catalog.blood](catalog.blood) uses `@derive(std.Json)` to generate the preset catalog the browser reads. `make catalog` prints the same catalog.
 - [main_tests.blood](main_tests.blood) uses `std.Tape` to generate points for a Mandelbrot symmetry property test. A command-line test uses `provide` to supply arguments and capture standard output.
 
-Run `make check test lint` to verify the renderer and desktop app.
+Run `make check test lint` to verify the renderer, desktop app, and HTTP server.

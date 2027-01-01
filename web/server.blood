@@ -1,0 +1,47 @@
+namespace fractal_web
+
+const ASSETS: [str; 8] = [
+    "/",
+    "/index.html",
+    "/style.css",
+    "/app.js",
+    "/gpu-renderer.js",
+    "/render-worker.js",
+    "/favicon.png",
+    "/fractals.wasm",
+]
+
+layer Assets(root: str): http.App needs { std.sys.Fs } {
+    fn routes(mut routes: http.RouterBuilder) fails { http.RouteConflict } {
+        for i in 0..ASSETS.len() {
+            routes.add(.Get, ASSETS[i], i.to_u32())?
+        }
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(response) { return move response }
+        http.serve_file(
+            std.path.OsPath.from_str(root), ASSETS[req.route_id.to_u64()], req,
+            http.FileOptions { cache_control: .Some("no-cache"), sniff_content_type: false },
+        )
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, Assets(".") } {
+        let args = std.os.args()
+        let port = if args.len() == 1 { std.num.parse_u64(args[0]) ?? 0 } else { 8000 }
+        if args.len() > 1 || port == 0 || port > 65535 {
+            std.sys.Stdio.eprintln("Usage: fractal-server [port from 1 to 65535]")
+            return 2
+        }
+
+        let listener = http.listen(port.to_u16())?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer signals.close() ?? ()
+        std.sys.Stdio.eprintln("Fractal Atlas is available at http://127.0.0.1:$port/")
+        http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+        0
+    }
+}
