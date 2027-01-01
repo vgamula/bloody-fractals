@@ -91,7 +91,7 @@ uint32_t fractal_metal_submit(uint64_t handle, uint32_t width, uint32_t height,
         [encoder setBytes:&frame length:sizeof(frame) atIndex:0];
         [encoder setBytes:ramp length:colors * sizeof(*ramp) atIndex:1];
         NSUInteger columns = pipeline.threadExecutionWidth;
-        NSUInteger rows = MIN(8, pipeline.maxTotalThreadsPerThreadgroup / columns);
+        NSUInteger rows = MIN(precise ? 4u : 8u, pipeline.maxTotalThreadsPerThreadgroup / columns);
         [encoder dispatchThreads:MTLSizeMake(width, height, 1)
             threadsPerThreadgroup:MTLSizeMake(columns, rows, 1)];
         [encoder endEncoding];

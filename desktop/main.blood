@@ -256,7 +256,8 @@ fn run() -> u8 needs { ui.WindowHost, ui.MacUnsafeHost, MetalKernel, ui.desktop.
         let vp = scene.vp()
         let pixels = window.pixel_size()
         let pixel_scale = if pixels.w > 0 && vp.w > 0.0 { pixels.w.to_f64() / vp.w.to_f64() } else { 2.0 }
-        if refresh(mut state, mut gpu, mut window, vp, pixel_scale) { scene.invalidate() }
+        let fresh = refresh(mut state, mut gpu, mut window, vp, pixel_scale)
+        if fresh { scene.invalidate() }
 
         if state.save {
             state.save = false
@@ -271,9 +272,12 @@ fn run() -> u8 needs { ui.WindowHost, ui.MacUnsafeHost, MetalKernel, ui.desktop.
             scene.invalidate()
         }
 
-        let frame = scene.step_with(state, mut window, text, draw)
-        if !(frame is .Idle) {
-            let _ = window.present(mut scene, frame, scene.wants_frame())
+        // An unchanged texture can consume a drawable and delay the next new view.
+        if fresh || gpu.pending.is_none() {
+            let frame = scene.step_with(state, mut window, text, draw)
+            if !(frame is .Idle) {
+                let _ = window.present(mut scene, frame, scene.wants_frame())
+            }
         }
         let incoming = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
         let wait: u64 = if gpu.pending.is_some() { 1 } else { 12 }
